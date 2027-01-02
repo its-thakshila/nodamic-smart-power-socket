@@ -26,7 +26,8 @@ export default function AppLayout({ user, onLogout, children }) {
       <div className="mobile-header">
         <button
           className="sidebar-toggle"
-          aria-label="Open menu"
+          aria-label={sidebarOpen ? "Close menu" : "Open menu"}
+          aria-expanded={sidebarOpen}
           onClick={() => setSidebarOpen((open) => !open)}
         >
           ☰
@@ -60,6 +61,11 @@ export default function AppLayout({ user, onLogout, children }) {
               <button className="user-id" title="Copy your user ID" onClick={handleCopy}>
                 {user.uid}
               </button>
+              {copied && (
+                <div className="copy-notification" role="status">
+                  User ID copied to clipboard
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -76,13 +82,6 @@ export default function AppLayout({ user, onLogout, children }) {
       </div>
 
       <div className="main-content">{children}</div>
-
-      {copied && <div className="copy-notification">User ID copied to clipboard</div>}
-
-      {/* Mobile footer */}
-      <div className="mobile-footer-brand">
-        <img src={footerWordmark} alt="A project by nodamic" />
-      </div>
     </div>
   );
 }

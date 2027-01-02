@@ -156,12 +156,14 @@
 }
 
 /* Mobile Responsive */
-@media (max-width: 768px) {
+@media (max-width: 1023px) {
     .dashboard-back-button {
         right: 35px;
         top: 82px;
     }
+}
 
+@media (max-width: 768px) {
     .dashboard-grid {
         --card-min: 100%;
         /* ensures 1 column */
@@ -1121,9 +1123,10 @@
         gap: 8px;
     }
 
+    /* Below 16px, iPhones zoom in when the field is tapped */
     .text-input {
         padding: 4px 14px;
-        font-size: 14px;
+        font-size: 16px;
     }
 
     .weather-card .pill-toggle {

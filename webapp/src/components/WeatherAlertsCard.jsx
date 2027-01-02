@@ -10,6 +10,7 @@ import {
   summarizeAlertsOneLine,
 } from "../services/weather";
 
+import { placePopup } from "../utils/popup";
 import warnIcon from "../assets/weather-warn-icon.svg";
 import safeIcon from "../assets/weather-safe-icon.svg";
 
@@ -43,14 +44,19 @@ export default function WeatherAlertsCard({ user, device }) {
 
   // Calculate dropdown position when suggestions change
   useEffect(() => {
-    if (suggestions.length > 0 && inputRef.current) {
-      const rect = inputRef.current.getBoundingClientRect();
-      setDropdownPosition({
-        top: rect.bottom + window.scrollY + 4,
-        left: rect.left + window.scrollX,
-        width: rect.width
-      });
-    }
+    if (suggestions.length === 0) return;
+    const update = () => {
+      if (!inputRef.current) return;
+      const { width } = inputRef.current.getBoundingClientRect();
+      setDropdownPosition({ ...placePopup(inputRef.current, { width, height: 200 }), width });
+    };
+    update();
+    window.addEventListener("scroll", update, true);
+    window.addEventListener("resize", update);
+    return () => {
+      window.removeEventListener("scroll", update, true);
+      window.removeEventListener("resize", update);
+    };
   }, [suggestions]);
 
   // subscribe to /weather

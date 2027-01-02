@@ -1,6 +1,20 @@
 // src/components/CustomTimePicker.jsx
 import { useState, useRef, useEffect, useMemo } from "react";
 import { createPortal } from "react-dom";
+import { placePopup } from "../utils/popup";
+
+const DROPDOWN_SIZE = { width: 150, height: 200, align: "center" };
+
+// Scrolls only the list. scrollIntoView() would also move the page on phones.
+function centerInList(list, index, behavior = "auto") {
+  const item = list?.children[index];
+  if (!item) return;
+  const offset = item.getBoundingClientRect().top - list.getBoundingClientRect().top;
+  list.scrollTo({
+    top: list.scrollTop + offset - (list.clientHeight - item.offsetHeight) / 2,
+    behavior,
+  });
+}
 
 const CustomTimePicker = ({ value, onChange, className = "" }) => {
   const [isOpen, setIsOpen] = useState(false);
@@ -33,16 +47,7 @@ const CustomTimePicker = ({ value, onChange, className = "" }) => {
   // Calculate dropdown position
   const calculateDropdownPosition = () => {
     if (containerRef.current) {
-      const rect = containerRef.current.getBoundingClientRect();
-      const scrollTop =
-        window.pageYOffset || document.documentElement.scrollTop;
-      const scrollLeft =
-        window.pageXOffset || document.documentElement.scrollLeft;
-
-      setDropdownPosition({
-        top: rect.bottom + scrollTop + 4,
-        left: rect.left + scrollLeft - 20,
-      });
+      setDropdownPosition(placePopup(containerRef.current, DROPDOWN_SIZE));
     }
   };
 
@@ -50,21 +55,8 @@ const CustomTimePicker = ({ value, onChange, className = "" }) => {
   useEffect(() => {
     if (!isOpen || !hourListRef.current || !minuteListRef.current) return;
 
-    const hourIndex = hourOptions.indexOf(selectedHour);
-    if (hourIndex >= 0) {
-      const hourElement = hourListRef.current.children[hourIndex];
-      if (hourElement) {
-        hourElement.scrollIntoView({ block: "center", behavior: "smooth" });
-      }
-    }
-
-    const minuteIndex = minuteOptions.indexOf(selectedMinute);
-    if (minuteIndex >= 0) {
-      const minuteElement = minuteListRef.current.children[minuteIndex];
-      if (minuteElement) {
-        minuteElement.scrollIntoView({ block: "center", behavior: "smooth" });
-      }
-    }
+    centerInList(hourListRef.current, hourOptions.indexOf(selectedHour), "smooth");
+    centerInList(minuteListRef.current, minuteOptions.indexOf(selectedMinute), "smooth");
   }, [isOpen, selectedHour, selectedMinute, hourOptions, minuteOptions]);
 
   // Close dropdown when clicking outside
@@ -87,6 +79,21 @@ const CustomTimePicker = ({ value, onChange, className = "" }) => {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [isOpen]);
 
+  // The dropdown does not follow the page, so close it when the page moves
+  useEffect(() => {
+    if (!isOpen) return;
+    const close = (event) => {
+      if (event.target?.closest?.(".time-picker-dropdown")) return;
+      setIsOpen(false);
+    };
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("resize", close);
+    return () => {
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("resize", close);
+    };
+  }, [isOpen]);
+
   const handleDisplayClick = () => {
     if (!isOpen) calculateDropdownPosition();
     setIsOpen((o) => !o);
@@ -95,29 +102,11 @@ const CustomTimePicker = ({ value, onChange, className = "" }) => {
   const handleHourSelect = (hour) => {
     setSelectedHour(hour);
     onChange(`${hour}:${selectedMinute}`);
-    // Keep hour list centered on the selection
-    requestAnimationFrame(() => {
-      if (!hourListRef.current) return;
-      const idx = hourOptions.indexOf(hour);
-      if (idx >= 0) {
-        const el = hourListRef.current.children[idx];
-        el?.scrollIntoView({ block: "center" });
-      }
-    });
   };
 
   const handleMinuteSelect = (minute) => {
     setSelectedMinute(minute);
     onChange(`${selectedHour}:${minute}`);
-    // Keep minute list centered on the selection
-    requestAnimationFrame(() => {
-      if (!minuteListRef.current) return;
-      const idx = minuteOptions.indexOf(minute);
-      if (idx >= 0) {
-        const el = minuteListRef.current.children[idx];
-        el?.scrollIntoView({ block: "center" });
-      }
-    });
   };
 
   const dropdownContent = isOpen ? (
