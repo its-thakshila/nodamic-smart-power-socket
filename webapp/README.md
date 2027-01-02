@@ -55,7 +55,8 @@ If the Firebase CLI gives an error about a missing site name, log in again with 
 | Path | Contents |
 |---|---|
 | `src/components/` | Pages and dashboard cards |
-| `src/hooks/` | Device presence, toggles and server connection |
+| `src/hooks/` | Device presence, toggles, schedules and server connection |
 | `src/services/` | Firebase, MQTT and weather |
+| `src/utils/` | Schedule rules, matching the firmware |
 | `database.rules.json` | Who can read and write what in the database |
 | `tests/` | Database rules tests |

@@ -32,6 +32,8 @@ The device ID comes from the chip's MAC address, for example `node1-a1b2c3d4e5f6
 
 ## Protection and schedules
 
+- **Editing a schedule:** nothing is sent until the user activates or saves it. If that would switch the socket straight away, the web app asks first.
+- **Starting a schedule:** inside the window, the socket follows it at once. Outside, it keeps its current state until the start.
 - **Trigger:** 3 power cuts of at least 0.3 s within 60 s. With protection on, the socket turns off and logs it.
 - **With a schedule running:** the socket stays off until the next scheduled start or stop, or until the user changes something.
 - **Long outages:** a cut longer than 30 minutes is logged, and so is the return of power.

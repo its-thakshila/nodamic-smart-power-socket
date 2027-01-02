@@ -1,13 +1,9 @@
 // src/components/ManualScheduleCard.jsx
 import { useEffect, useRef, useState } from "react";
+import useSchedule from "../hooks/useSchedule";
+import { isInsideWindow, previewActivation, sameSchedule, suggestedSchedule } from "../utils/schedule";
+import ConfirmDialog from "./ConfirmDialog";
 import CustomTimePicker from "./CustomTimePicker";
-import { isConnected } from "../services/mqttClient";
-import {
-  pubScheduleSet,
-  pubScheduleEnable,
-  reqScheduleStatus,
-  subScheduleStatus,
-} from "../services/scheduleMqtt";
 
 /**
  * Props:
@@ -15,7 +11,7 @@ import {
  * - relayState: "ON" | "OFF" | null
  * - relayPending: boolean
  * - onToggleRelay: () => void
- * - onEnterManual?: () => void
+ * - onEnterManual: () => void
  */
 export default function ManualScheduleCard({
   device,
@@ -24,174 +20,74 @@ export default function ManualScheduleCard({
   onToggleRelay,
   onEnterManual,
 }) {
-  const deviceId = device?.id;
+  const { saved, enabled, inside, applying, apply, disable } = useSchedule(device.id);
 
-  const [modeTab, setModeTab] = useState("MANUAL"); // "MANUAL" | "SCHEDULE"
-  const isManual = modeTab === "MANUAL";
+  const [isManual, setIsManual] = useState(true);
+  const [suggested, setSuggested] = useState(suggestedSchedule);
+  const [draft, setDraft] = useState(null); // edits that are not on the socket yet
+  const [confirming, setConfirming] = useState(false);
+  const [error, setError] = useState("");
 
-  const pad2 = (n) => String(n).padStart(2, "0");
-  const hhmm = (val) => {
-    if (!val || !/^\d{1,2}:\d{1,2}$/.test(val)) return "00:00";
-    let [h, m] = val.split(":").map((n) => parseInt(n, 10));
-    if (isNaN(h)) h = 0;
-    if (isNaN(m)) m = 0;
-    h = Math.max(0, Math.min(23, h));
-    m = Math.max(0, Math.min(59, m));
-    return `${pad2(h)}:${pad2(m)}`;
-  };
-
-  function initialTimes() {
-    const d = new Date();
-    const mins = d.getMinutes();
-    const nextQuarter = Math.ceil(mins / 15) * 15;
-    if (nextQuarter === 60) {
-      d.setHours(d.getHours() + 1);
-      d.setMinutes(0, 0, 0);
-    } else {
-      d.setMinutes(nextQuarter, 0, 0);
-    }
-    const start = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-    const endDate = new Date(d.getTime() + 60 * 60 * 1000);
-    const end = `${pad2(endDate.getHours())}:${pad2(endDate.getMinutes())}`;
-    return { start, end };
-  }
-
-  const { start: initStart, end: initEnd } = initialTimes();
-
-  // Local schedule state (mirrors device)
-  const [startTime, setStartTime] = useState(initStart);
-  const [endTime, setEndTime] = useState(initEnd);
-  const [repeat, setRepeat] = useState(true);
-  const [schedulePower, setSchedulePower] = useState("ON"); // "ON" | "OFF"
-  const [inside, setInside] = useState(false);              // from device
-
-  // Prevent write-through loops
-  const applyingRemote = useRef(false);
-
-  // Optimistic guard: ignore conflicting status during transitions
-  const ignoreEnabledUntil = useRef(0);          // ms timestamp
-  const desiredEnabledRef = useRef(null);        // true/false for the current toggle, or null
-
-  function getTzOffsetMin() {
-    return -new Date().getTimezoneOffset(); // e.g., +330 for Asia/Colombo
-  }
-
-  // Publish schedule config (retained) — NOTE: no "enabled" inside
-  const pushSchedule = (partial = {}) => {
-    if (!deviceId) return;
-    const cfg = {
-      start: startTime,
-      end: endTime,
-      repeat,
-      mode: schedulePower,
-      tz_offset_min: getTzOffsetMin(),
-      ...partial,
-    };
-    pubScheduleSet(deviceId, cfg);
-  };
-
-  // Subscribe to retained /schedule/status
+  // Follow the socket: open Schedule when one is active, Manual when it ends
+  const wasEnabledRef = useRef(null);
   useEffect(() => {
-    if (!deviceId) return;
-    const unsub = subScheduleStatus(deviceId, (data) => {
-      applyingRemote.current = true;
-      try {
-        // Enabled/modeTab with optimistic guard
-        if (typeof data.enabled === "boolean") {
-          const now = Date.now();
-          const inGuard = now < ignoreEnabledUntil.current;
-          const desired = desiredEnabledRef.current;
+    if (enabled) setIsManual(false);
+    else if (wasEnabledRef.current) setIsManual(true);
+    wasEnabledRef.current = enabled;
+  }, [enabled]);
 
-          // If we're in a transition and this status contradicts what we just commanded,
-          // ignore it to prevent UI flicker.
-          if (inGuard && desired !== null && data.enabled !== desired) {
-            // ignore this conflicting update
-          } else {
-            setModeTab(data.enabled ? "SCHEDULE" : "MANUAL");
-            // If this matches our desired state, clear the guard.
-            if (desired !== null && data.enabled === desired) {
-              ignoreEnabledUntil.current = 0;
-              desiredEnabledRef.current = null;
-            }
-          }
-        }
+  // Keep the preview text right while the page stays open
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 5_000);
+    return () => clearInterval(timer);
+  }, []);
 
-        if (typeof data.start === "string") setStartTime(hhmm(data.start));
-        if (typeof data.end === "string") setEndTime(hhmm(data.end));
-        if (typeof data.repeat === "boolean") setRepeat(data.repeat);
-        if (data.mode === "ON" || data.mode === "OFF") setSchedulePower(data.mode);
-        if (typeof data.inside === "boolean") setInside(data.inside);
-      } finally {
-        setTimeout(() => (applyingRemote.current = false), 0);
-      }
-    });
+  const current = saved ?? suggested;
+  const schedule = draft ?? current;
+  const hasChanges = !enabled || !sameSchedule(schedule, current);
+  const neverRuns = schedule.start === schedule.end;
+  const canApply = hasChanges && !neverRuns && !applying && relayState !== null;
 
-    // Initial kick so we have something before the device changes anything
-    reqScheduleStatus(deviceId);
-
-    return () => unsub();
-  }, [deviceId]); // eslint-disable-line
-
-  // Mode switching
-  // Changes are ignored while disconnected: sent late, they could switch the socket unexpectedly
-  const switchToManual = async () => {
-    if (!isConnected()) return;
-    // Start optimistic guard (ignore stray "enabled:true" for a moment)
-    desiredEnabledRef.current = false;
-    ignoreEnabledUntil.current = Date.now() + 1500;
-
-    setModeTab("MANUAL");
-    onEnterManual?.();
-    pubScheduleEnable(deviceId, false);
+  // Edits stay in the app until the user applies them
+  const edit = (changes) => {
+    setError("");
+    setDraft({ ...schedule, ...changes });
   };
 
-  const switchToSchedule = async () => {
-    if (!isConnected()) return;
-    // Start optimistic guard (ignore a transient "enabled:false")
-    desiredEnabledRef.current = true;
-    ignoreEnabledUntil.current = Date.now() + 2000;
-
-    setModeTab("SCHEDULE");
-
-    // 1) Push times/mode/tz first (retained) — device may publish status with enabled:false
-    pushSchedule();
-
-    // 2) Now enable (device snapshots preserved manual state and publishes enabled:true)
-    pubScheduleEnable(deviceId, true);
-
-    // (Optional) No /get here—avoids forcing an immediate stale status publish
+  const discard = () => {
+    setError("");
+    setDraft(null);
   };
 
-  const toggleHeaderSwitch = async () => {
-    if (isManual) await switchToSchedule();
-    else await switchToManual();
+  const applySchedule = async () => {
+    setConfirming(false);
+    setError("");
+    if (await apply(schedule)) setDraft(null);
+    else setError("Your socket didn't confirm the schedule. Please try again.");
   };
 
-  // Field handlers (MQTT write-through)
-  const onChangeStart = async (val) => {
-    if (!isConnected()) return;
-    const v = hhmm(val);
-    setStartTime(v);
-    if (!applyingRemote.current) pushSchedule({ start: v });
+  const handleApply = () => {
+    if (previewActivation(schedule, relayState).switchesNow) setConfirming(true);
+    else applySchedule();
   };
-  const onChangeEnd = async (val) => {
-    if (!isConnected()) return;
-    const v = hhmm(val);
-    setEndTime(v);
-    if (!applyingRemote.current) pushSchedule({ end: v });
+
+  const switchMode = () => {
+    if (isManual) {
+      setSuggested(suggestedSchedule());
+      setIsManual(false);
+      return;
+    }
+    if (enabled || applying) {
+      if (!disable()) return;
+      onEnterManual();
+    }
+    discard();
+    setIsManual(true);
   };
-  const onToggleRepeat = async () => {
-    if (!isConnected()) return;
-    const v = !repeat;
-    setRepeat(v);
-    if (!applyingRemote.current) pushSchedule({ repeat: v });
-  };
-  const onToggleMode = async () => {
-    if (!isConnected()) return;
-    const v = schedulePower === "ON" ? "OFF" : "ON";
-    setSchedulePower(v);
-    if (!applyingRemote.current) pushSchedule({ mode: v });
-  };
+
+  let scheduleStatus = "Not active";
+  if (enabled) scheduleStatus = `Active | ${inside ? "Inside window" : "Outside window"}`;
 
   return (
     <div className="card manual-card">
@@ -204,7 +100,7 @@ export default function ManualScheduleCard({
           aria-label="Schedule mode"
           aria-checked={!isManual}
           className={`mode-switch ${isManual ? "left" : "right"}`}
-          onClick={toggleHeaderSwitch}
+          onClick={switchMode}
         >
           <span className="knob" />
         </button>
@@ -218,10 +114,10 @@ export default function ManualScheduleCard({
         </p>
       ) : (
         <p className="card-subtext">
-          Schedule keeps the socket {schedulePower === "ON" ? "ON" : "OFF"} between the selected times
-          {repeat ? " each day" : " once"}.
+          Schedule keeps the socket {schedule.mode} between the selected times
+          {schedule.repeat ? " each day" : " once"}.
           <br />
-          Status: <strong>{inside ? "Inside window" : "Outside window"}</strong>
+          Status: <strong>{scheduleStatus}</strong>
         </p>
       )}
 
@@ -252,43 +148,91 @@ export default function ManualScheduleCard({
             </div>
           </div>
         ) : (
-          <div className="schedule-pane">
-            <div className="field">
-              <label className="field-label">Start Time</label>
-              <CustomTimePicker value={startTime} onChange={onChangeStart} />
-            </div>
-            <div className="field">
-              <label className="field-label">End Time</label>
-              <CustomTimePicker value={endTime} onChange={onChangeEnd} />
-            </div>
-            {startTime === endTime && (
-              <p className="field-warning" role="alert">
-                Start and end are the same, so this schedule will never run.
-              </p>
+          <>
+            <fieldset className="schedule-pane" disabled={applying}>
+              <div className="field">
+                <label className="field-label">Start Time</label>
+                <CustomTimePicker value={schedule.start} onChange={(start) => edit({ start })} />
+              </div>
+              <div className="field">
+                <label className="field-label">End Time</label>
+                <CustomTimePicker value={schedule.end} onChange={(end) => edit({ end })} />
+              </div>
+              <div className="field">
+                <label className="field-label">Mode</label>
+                <button
+                  className={`pill-toggle ${schedule.mode === "OFF" ? "red" : ""}`}
+                  type="button"
+                  onClick={() => edit({ mode: schedule.mode === "ON" ? "OFF" : "ON" })}
+                >
+                  {schedule.mode}
+                </button>
+              </div>
+              <div className="field">
+                <label className="field-label">Repeat</label>
+                <button
+                  className={`pill-toggle ${schedule.repeat ? "" : "red"}`}
+                  type="button"
+                  onClick={() => edit({ repeat: !schedule.repeat })}
+                >
+                  {schedule.repeat ? "YES" : "NO"}
+                </button>
+              </div>
+            </fieldset>
+
+            {hasChanges && (
+              <div className="schedule-apply">
+                {error || neverRuns ? (
+                  <p className="schedule-note warning" role="alert">
+                    {error || "Start and end are the same, so this schedule will never run."}
+                  </p>
+                ) : (
+                  relayState !== null &&
+                  !applying && (
+                    <p className="schedule-note">
+                      {previewActivation(schedule, relayState, now).text}
+                    </p>
+                  )
+                )}
+                <div className="action-row">
+                  {enabled && (
+                    <button
+                      type="button"
+                      className="action-button secondary"
+                      onClick={discard}
+                      disabled={applying}
+                    >
+                      CANCEL
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="action-button"
+                    onClick={handleApply}
+                    disabled={!canApply}
+                  >
+                    {applying ? "SAVING..." : enabled ? "SAVE CHANGES" : "ACTIVATE SCHEDULE"}
+                  </button>
+                </div>
+              </div>
             )}
-            <div className="field">
-              <label className="field-label">Mode</label>
-              <button
-                className={`pill-toggle ${schedulePower === "OFF" ? "red" : ""}`}
-                type="button"
-                onClick={onToggleMode}
-              >
-                {schedulePower}
-              </button>
-            </div>
-            <div className="field">
-              <label className="field-label">Repeat</label>
-              <button
-                className={`pill-toggle ${repeat ? "" : "red"}`}
-                type="button"
-                onClick={onToggleRepeat}
-              >
-                {repeat ? "YES" : "NO"}
-              </button>
-            </div>
-          </div>
+          </>
         )}
       </div>
+
+      {confirming && (
+        <ConfirmDialog
+          title={`Turn your socket ${schedule.mode} now?`}
+          confirmLabel={`TURN ${schedule.mode}`}
+          onConfirm={applySchedule}
+          onCancel={() => setConfirming(false)}
+        >
+          {isInsideWindow(schedule, now)
+            ? `It's between ${schedule.start} and ${schedule.end}, so this schedule will turn your socket ${schedule.mode} immediately. `
+            : ""}
+          Make sure that is safe for whatever is plugged in.
+        </ConfirmDialog>
+      )}
     </div>
   );
 }
