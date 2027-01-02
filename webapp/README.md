@@ -52,7 +52,7 @@ It integrates **Firebase Realtime Database**, **MQTT messaging**, and **Weather 
 ### 1. Clone the repository
 ```bash
 git clone https://github.com/its-thakshila/nodamic-smart-power-socket.git
-cd nodamic-smart-power-socket
+cd nodamic-smart-power-socket/webapp
 ```
 
 ### 2. Install dependencies
@@ -61,7 +61,7 @@ npm install
 ```
 
 ### 3. Setup environment variables
-Create a `.env` file in the project root:
+Create a `.env` file in the `webapp` folder:
 
 ```env
 # Firebase
@@ -74,7 +74,7 @@ VITE_FIREBASE_MESSAGING_SENDER_ID=your-id
 VITE_FIREBASE_APP_ID=your-id
 
 # MQTT
-VITE_MQTT_BROKER_URL=wss://your-broker-url:port/mqtt
+VITE_MQTT_URL=wss://your-broker-url:port/mqtt
 VITE_MQTT_USERNAME=your-username
 VITE_MQTT_PASSWORD=your-password
 

@@ -4,7 +4,7 @@
 ![Hardware Version](https://img.shields.io/badge/Hardware-v2.0-blue)
 ![Web App](https://img.shields.io/badge/Web_App-React-61dafb)
 
-Welcome to the repository for the **Smart Power Socket**, a complete end-to-end IoT project. This socket enables remote power toggling, smart scheduling, weather-aware operation, and real-time energy monitoring.
+Welcome to the repository for the **Smart Power Socket**, a complete end-to-end IoT project. This socket enables remote power toggling, smart scheduling, power cut detection with automatic protection, and weather alerts.
 
 ## 📁 Repository Structure
 
@@ -25,10 +25,14 @@ The web app is built with **React** and **Vite**. It provides a real-time dashbo
 *See the [`webapp/README.md`](./webapp/README.md) for setup and deployment instructions.*
 
 ### 2. Firmware
-The C/C++ firmware manages the hardware relays, connects to the local network, and communicates with the frontend via MQTT/REST.
+The C/C++ firmware manages the hardware relays, connects to the local network, and communicates with the web app via MQTT. Power cut logs are stored in Firebase.
 
-### 3. Hardware (Coming Soon)
-The custom electronics and casing required to safely switch high-voltage main power while housing the microcontroller and sensors.
+Each socket gets its own ID from its chip, such as `node1-a1b2c3d4e5f6`. You can see it in the web app under Device Information. To build, copy `firmware/include/secrets.example.h` to `firmware/include/secrets.h` and fill in your keys.
+
+### 3. Hardware
+The PCB, schematic and 3D printable enclosure files. See [`hardware/pcb/hardware.md`](./hardware/pcb/hardware.md).
+
+> ⚠️ This is a prototype that switches 230 V mains. It is not safety certified. Do not build or use it without review by someone qualified in mains electronics.
 
 ## 📸 Gallery
 
@@ -43,6 +47,10 @@ To explore the codebase locally:
 
 1. Clone the repository: `git clone https://github.com/its-thakshila/nodamic-smart-power-socket.git`
 2. Follow the specific instructions in each sub-directory (e.g., `webapp`, `firmware`) to build and run the respective components.
+
+## 📜 License
+
+MIT License. See [LICENSE](./LICENSE).
 
 ---
 *Developed by team Nodamic*
