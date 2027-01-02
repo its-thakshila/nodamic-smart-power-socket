@@ -1,0 +1,19 @@
+# Secrets
+.env
+.env.*
+!.env.example
+secrets.h
+
+# Dependencies and build output
+node_modules/
+dist/
+.pio/
+
+# Logs and tool caches
+*.log
+.firebase/
+
+# Editors and operating systems
+.idea/
+.DS_Store
+Thumbs.db

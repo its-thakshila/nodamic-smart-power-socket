@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  webapp:
+    name: Web app
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: webapp
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: webapp/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+
+  firmware:
+    name: Firmware
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: firmware
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install platformio
+      - name: Use placeholder keys
+        run: cp include/secrets.example.h include/secrets.h
+      - run: pio run
+      - name: Check that the firmware fits its slot
+        run: |
+          size=$(stat -c %s .pio/build/esp32c3/firmware.bin)
+          slot=$((0x1E0000)) # app0 in min_spiffs.csv
+          echo "firmware.bin: $size of $slot bytes"
+          test "$size" -le "$slot"
