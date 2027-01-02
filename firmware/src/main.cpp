@@ -564,7 +564,9 @@ static bool trySendLogNow(const LogPayload& pl){
 static void flushOfflineLogs(){
   if (!Firebase.ready() || !timeReady) return;
   uint32_t f = logsFirstId(), n = logsNextId();
-  uint8_t flushed = 0; const uint8_t BUDGET = 4;
+  // One per call (every 3 s): logs without a known time use the upload time as
+  // their key, so sending several within a second would overwrite each other.
+  uint8_t flushed = 0; const uint8_t BUDGET = 1;
   while (f < n && flushed < BUDGET){
     String key = "e"; key += f;
     Preferences p; p.begin("nodlogs", true);
