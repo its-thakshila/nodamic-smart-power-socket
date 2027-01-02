@@ -108,6 +108,7 @@ static const uint8_t LED_BRIGHTNESS = 32;         // 0-255
 static const uint32_t LED_RELAY_ON   = Adafruit_NeoPixel::Color(0, 255, 0);     // green
 static const uint32_t LED_RELAY_OFF  = Adafruit_NeoPixel::Color(255, 0, 0);     // red
 static const uint32_t LED_AP_MODE    = Adafruit_NeoPixel::Color(255, 255, 255); // white
+static const uint32_t LED_BTN_HELD   = Adafruit_NeoPixel::Color(0, 0, 255);     // blue
 static const uint32_t LED_OFF_COLOR  = Adafruit_NeoPixel::Color(0, 0, 0);       // utility only
 
 /************ Button ************/
@@ -142,11 +143,18 @@ static inline void neoShowColor(uint32_t c){
 }
 bool isRelayOn(); // fwd
 
+// Button feedback, shown instead of the normal colour while the button is held
+enum BtnLed { BTN_LED_NONE, BTN_LED_HELD, BTN_LED_RELEASE };
+BtnLed btnLed = BTN_LED_NONE;
+
 // Central rule — LED shows:
+//   Button held    -> blue, then off after 5 s (release now to reset)
 //   AP mode        -> white
 //   Relay ON       -> green
 //   Relay OFF      -> red
 void refreshStatusLed(){
+  if (btnLed == BTN_LED_HELD)    { neoShowColor(LED_BTN_HELD);  return; }
+  if (btnLed == BTN_LED_RELEASE) { neoShowColor(LED_OFF_COLOR); return; }
   if (portalActive)      { neoShowColor(LED_AP_MODE);  return; }
   if (isRelayOn())       { neoShowColor(LED_RELAY_ON); return; }
   /* else */               neoShowColor(LED_RELAY_OFF);
@@ -313,11 +321,12 @@ bool fbDeletePath(const String& path){
   return Firebase.RTDB.deleteNode(&fbdo, path.c_str());
 }
 
+static String lastPushedName = ""; // cleared when the device node is deleted
+
 // Push /name later, without blocking presence
 void fbPushNameIfDirty(const String& userId, const String& deviceId, const String& name){
   if (userId.isEmpty()) return;
   String base = "/users/" + userId + "/devices/" + deviceId;
-  static String lastPushedName = "";
   if (name.length() && name != lastPushedName) {
     if (fbSetString(base + "/name", name)) lastPushedName = name;
   }
@@ -332,7 +341,11 @@ bool processPendingDeletionIfAny(){
   if (!fbReadySoon(3000)) return false;
 
   String path = "/users/" + uid + "/devices/" + did;
-  if (fbDeletePath(path)) { pdClear(); return true; }
+  if (fbDeletePath(path)) {
+    pdClear();
+    lastPushedName = ""; // set up again meanwhile: recreate the device in the app
+    return true;
+  }
   return false;
 }
 
@@ -389,6 +402,7 @@ void checkLongPress(){
 
       if (stableState){
         pressInProgress = true; pressStartMs = millis();
+        btnLed = BTN_LED_HELD; refreshStatusLed();
       } else {
         if (pressInProgress && (millis() - pressStartMs >= LONG_PRESS_MS)){
           // Ensure LED goes off during reset regardless of state
@@ -410,8 +424,13 @@ void checkLongPress(){
           ESP.restart();
         }
         pressInProgress = false;
+        btnLed = BTN_LED_NONE; refreshStatusLed();
       }
     }
+  }
+
+  if (pressInProgress && btnLed == BTN_LED_HELD && millis() - pressStartMs >= LONG_PRESS_MS){
+    btnLed = BTN_LED_RELEASE; refreshStatusLed();
   }
 }
 
