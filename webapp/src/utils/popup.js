@@ -14,8 +14,8 @@ export function placePopup(anchor, { width, height, align = "start" }) {
   const left = Math.max(MARGIN, Math.min(wanted, screenWidth - width - MARGIN));
 
   const below = rect.bottom + 4;
-  const fitsBelow = below + height <= screenHeight - MARGIN;
-  const top = fitsBelow ? below : Math.max(MARGIN, rect.top - height - 4);
+  if (below + height <= screenHeight - MARGIN) return { left, top: below };
 
-  return { top, left };
+  // Measured from the bottom, so the popup touches the element whatever its real height
+  return { left, bottom: screenHeight - rect.top + 4 };
 }

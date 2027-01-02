@@ -5,10 +5,11 @@ const BASE = "https://api.weatherapi.com/v1";
 
 // Search locations for an input query
 export async function searchLocations(q) {
-  if (!API_KEY || !q?.trim()) return [];
+  if (!q?.trim()) return [];
+  if (!API_KEY) throw new Error("VITE_WEATHER_API_KEY is not set");
   const url = `${BASE}/search.json?key=${encodeURIComponent(API_KEY)}&q=${encodeURIComponent(q)}`;
   const res = await fetch(url);
-  if (!res.ok) return [];
+  if (!res.ok) throw new Error(`Location search failed (${res.status})`);
   return res.json();
 }
 

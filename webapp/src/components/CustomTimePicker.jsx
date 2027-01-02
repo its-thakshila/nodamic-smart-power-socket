@@ -112,7 +112,7 @@ const CustomTimePicker = ({ value, onChange, className = "" }) => {
   const dropdownContent = isOpen ? (
     <div
       className="time-picker-dropdown"
-      style={{ top: dropdownPosition.top, left: dropdownPosition.left }}
+      style={dropdownPosition}
     >
       <div className="time-picker-content">
         <div className="time-picker-column">
