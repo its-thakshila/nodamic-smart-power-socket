@@ -8,8 +8,9 @@
 NODE 1 is an open-source smart power socket by [Nodamic](https://nodamic.com). Control it from anywhere, run it on a schedule, and protect your appliances from frequent power cuts.
 
 <div align="center">
-  <img src="./assets/product-v2/main-view.jpg" height="280" alt="NODE 1 smart power socket" />
-  <img src="./assets/ui-screenshots/desktop-ui.png" height="280" alt="NODE 1 web dashboard" />
+  <img src="./assets/product-v2/main-view.jpg" height="240" alt="NODE 1 smart power socket" />
+  <img src="./assets/ui-screenshots/desktop-ui.png" height="240" alt="NODE 1 web dashboard on a computer" />
+  <img src="./assets/ui-screenshots/mobile-ui.png" height="240" alt="NODE 1 web dashboard on a phone" />
 </div>
 
 > [!WARNING]
