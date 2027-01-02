@@ -23,8 +23,7 @@ export default function WeatherAlertsCard({ user, device }) {
 
   const [query, setQuery] = useState("");
   const [suggestions, setSuggestions] = useState([]);
-  const [lookingUp, setLookingUp] = useState(false);
-  const [suppressLookup, setSuppressLookup] = useState(false);
+  const [picked, setPicked] = useState(null); // suggestion chosen for the current query
 
   const [summary, setSummary] = useState("No critical weather alerts");
   const [lastUpdated, setLastUpdated] = useState(null);
@@ -67,19 +66,16 @@ export default function WeatherAlertsCard({ user, device }) {
 
   // debounced search
   useEffect(() => {
-    if (suppressLookup) {
+    if (picked || !query.trim()) {
       setSuggestions([]);
       return;
     }
-    if (!query?.trim()) {
-      setSuggestions([]);
-      return;
-    }
+    let cancelled = false;
     clearTimeout(debounceTimer.current);
     debounceTimer.current = setTimeout(async () => {
-      setLookingUp(true);
       try {
         const hits = await searchLocations(query.trim());
+        if (cancelled) return;
         setSuggestions(
           (hits || []).slice(0, 8).map((h) => ({
             name: h.name,
@@ -89,27 +85,31 @@ export default function WeatherAlertsCard({ user, device }) {
             lon: h.lon,
           }))
         );
-      } finally {
-        setLookingUp(false);
+      } catch (err) {
+        console.error("Location search failed:", err);
       }
     }, 300);
-    return () => clearTimeout(debounceTimer.current);
-  }, [query, suppressLookup]);
+    return () => {
+      cancelled = true;
+      clearTimeout(debounceTimer.current);
+    };
+  }, [query, picked]);
 
   const pickSuggestion = (s) => {
     const text = `${s.name}${s.region ? ", " + s.region : ""}${s.country ? ", " + s.country : ""}`;
     setQuery(text);
     setSuggestions([]);
-    setSuppressLookup(true);
+    setPicked(s);
   };
 
   const handleQueryChange = (e) => {
     setQuery(e.target.value);
-    setSuppressLookup(false);
+    setPicked(null);
   };
 
   const resolveQueryToCoord = async () => {
-    if (!query?.trim()) return loc || null;
+    if (picked) return picked;
+    if (!query.trim()) return loc || null;
     const hits = await searchLocations(query.trim());
     const s = (hits || [])[0];
     if (!s) return loc || null;
@@ -124,12 +124,13 @@ export default function WeatherAlertsCard({ user, device }) {
 
   const persistLocation = async () => {
     if (!docPath) return;
-    const chosen = await resolveQueryToCoord();
-    if (!chosen) return;
-    await set(ref(db, docPath), {
-      enabled,
-      location: chosen,
-    });
+    try {
+      const chosen = await resolveQueryToCoord();
+      if (!chosen) return;
+      await set(ref(db, docPath), { enabled, location: chosen });
+    } catch (err) {
+      console.error("Could not save the location:", err);
+    }
   };
 
   const toggleEnabled = async () => {
@@ -144,6 +145,7 @@ export default function WeatherAlertsCard({ user, device }) {
     if (!newVal) {
       // reset UI when disabling
       setQuery("");
+      setPicked(null);
       setSuggestions([]);
       setSummary("No critical weather alerts");
       setLastUpdated(null);
@@ -158,7 +160,8 @@ export default function WeatherAlertsCard({ user, device }) {
       const critical = filterPowerCritical(alerts);
       setSummary(summarizeAlertsOneLine(critical));
       setLastUpdated(Date.now());
-    } catch {
+    } catch (err) {
+      console.error("Weather alerts:", err);
       setSummary("Unable to fetch weather alerts");
     } finally {
       setFetching(false);
@@ -184,18 +187,18 @@ export default function WeatherAlertsCard({ user, device }) {
   }, [enabled, hasCoord, deviceId, loc?.lat, loc?.lon]);
 
   // last updated label (live)
-  const [tick, setTick] = useState(0);
+  const [now, setNow] = useState(Date.now);
   useEffect(() => {
-    const t = setInterval(() => setTick((x) => x + 1), 60 * 1000);
+    const t = setInterval(() => setNow(Date.now()), 60 * 1000);
     return () => clearInterval(t);
   }, []);
   const lastUpdatedText = useMemo(() => {
     if (!lastUpdated) return "Never updated";
-    const mins = Math.max(0, Math.floor((Date.now() - lastUpdated) / 60000));
+    const mins = Math.max(0, Math.floor((now - lastUpdated) / 60000));
     if (mins === 0) return "Last updated just now";
     if (mins === 1) return "Last updated 1 min ago";
     return `Last updated ${mins} mins ago`;
-  }, [lastUpdated, tick]);
+  }, [lastUpdated, now]);
 
   // derive chip text by state so it always shows the right prompt
   const chipText = useMemo(() => {
@@ -210,7 +213,6 @@ export default function WeatherAlertsCard({ user, device }) {
       chipText === "Please activate weather alerts" ||
       chipText === "Please select your device location" ||
       chipText === "No critical weather alerts" ||
-      chipText === "Unable to fetch weather alerts" ||
       chipText === "Fetching latest alerts…"
     ) {
       return "ok";
@@ -218,12 +220,9 @@ export default function WeatherAlertsCard({ user, device }) {
     return "warn";
   }, [chipText]);
 
-  // Portal dropdown component
-  const DropdownPortal = () => {
-    if (suggestions.length === 0) return null;
-
-    // Inside DropdownPortal
-    return createPortal(
+  const suggestionList =
+    suggestions.length > 0 &&
+    createPortal(
       <div
         className="suggestion-list-portal"
         style={{
@@ -248,14 +247,13 @@ export default function WeatherAlertsCard({ user, device }) {
       document.body
     );
 
-  };
-
   return (
     <div className="card weather-card">
       <div className="card-title-row big-toggle">
         <button
           type="button"
           role="switch"
+          aria-label="Weather alerts"
           aria-checked={enabled}
           className={`toggle-switch ${enabled ? "right" : "left"}`}
           onClick={toggleEnabled}
@@ -293,7 +291,7 @@ export default function WeatherAlertsCard({ user, device }) {
         </div>
 
         {/* Portal-based dropdown */}
-        <DropdownPortal />
+        {suggestionList}
       </div>
 
       {/* Alert summary */}

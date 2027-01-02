@@ -46,11 +46,13 @@ export default function PowerCutLogsCard({ user, device }) {
           const updates = {};
           for (const r of excess) updates[`${logsPath}/${r.id}`] = null;
           await update(ref(db), updates);
+        } catch (err) {
+          console.error("Could not remove old logs:", err);
         } finally {
           trimmingRef.current = false;
         }
       }
-    });
+    }, (err) => console.error("Could not load logs:", err));
     return () => off();
   }, [logsPath]);
 
@@ -68,7 +70,7 @@ export default function PowerCutLogsCard({ user, device }) {
   const pad2 = (n) => String(n).padStart(2, "0");
   function fmt(tsKey) {
     const ms = epochFromKey(tsKey);
-    if (!ms) return "—";
+    if (!ms) return "-";
     const d = new Date(ms);
     return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(
       d.getHours()
@@ -118,7 +120,6 @@ export default function PowerCutLogsCard({ user, device }) {
       window.removeEventListener("resize", onWinResize);
       ro.disconnect();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Auto-scroll to top when a *newer first log* appears
@@ -165,7 +166,7 @@ export default function PowerCutLogsCard({ user, device }) {
             rows.map((r) => (
               <div className="logs-row" key={r.id}>
                 <div className="col ts">{fmt(r.ts)}</div>
-                <div className="col details">{r.details || "—"}</div>
+                <div className="col details">{r.details || "-"}</div>
               </div>
             ))
           )}

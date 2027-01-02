@@ -1,0 +1,27 @@
+{
+  "rules": {
+    "users": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid",
+        "devices": {
+          "$device": {
+            ".write": "auth != null && auth.provider === 'anonymous' && !newData.exists()",
+            "name": {
+              ".write": "auth != null && auth.provider === 'anonymous'",
+              ".validate": "newData.isString() && newData.val().length <= 100"
+            },
+            "logs": {
+              "$log": {
+                "details": {
+                  ".write": "auth != null && auth.provider === 'anonymous'",
+                  ".validate": "newData.isString() && newData.val().length <= 200"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

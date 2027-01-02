@@ -1,100 +1,98 @@
 // src/App.jsx
-import { useState, useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { onAuthStateChanged, signOut } from "firebase/auth";
+import { auth, ensureUserProfile } from "./services/firebase";
 import Login from "./components/Login";
 import DevicesList from "./components/DevicesList";
 import DeviceDashboard from "./components/DeviceDashboard";
-import "./index.css";
+
+const SELECTED_DEVICE_KEY = "selectedDevice";
+
+function loadSelectedDevice() {
+  try {
+    return JSON.parse(localStorage.getItem(SELECTED_DEVICE_KEY));
+  } catch {
+    return null;
+  }
+}
 
 function App() {
   const [user, setUser] = useState(null);
-  const [selectedDevice, setSelectedDevice] = useState(() => {
-    const saved = localStorage.getItem("selectedDevice");
-    return saved ? JSON.parse(saved) : null;
-  });
-  const [statuses, setStatuses] = useState({});
+  const [authReady, setAuthReady] = useState(false);
+  const [selectedDevice, setSelectedDevice] = useState(loadSelectedDevice);
   const [connectionLost, setConnectionLost] = useState(!navigator.onLine);
 
-  // Persist device selection in localStorage
+  useEffect(
+    () =>
+      onAuthStateChanged(auth, (currentUser) => {
+        setUser(currentUser);
+        setAuthReady(true);
+        if (currentUser) {
+          ensureUserProfile(currentUser).catch((err) =>
+            console.error("Could not save the user profile:", err)
+          );
+        } else {
+          setSelectedDevice(null);
+        }
+      }),
+    []
+  );
+
+  // Keep the open device after a page refresh
   useEffect(() => {
     if (selectedDevice) {
-      localStorage.setItem("selectedDevice", JSON.stringify(selectedDevice));
+      localStorage.setItem(SELECTED_DEVICE_KEY, JSON.stringify(selectedDevice));
     } else {
-      localStorage.removeItem("selectedDevice");
+      localStorage.removeItem(SELECTED_DEVICE_KEY);
     }
   }, [selectedDevice]);
 
-  // Track network status + deselect device if client goes offline
+  // Return to the devices list when the browser goes offline
   useEffect(() => {
-    // If we load while offline and a device is open, go back to list
-    if (selectedDevice && navigator.onLine === false) {
-      console.warn("Browser is offline on load; returning to devices list.");
-      setSelectedDevice(null);
-    }
-
-    const handleOnline = () => {
-      setConnectionLost(false);
-      // no auto-select on reconnect; stay on Devices list
+    const update = () => {
+      setConnectionLost(!navigator.onLine);
+      if (!navigator.onLine) setSelectedDevice(null);
     };
-
-    const handleOffline = () => {
-      setConnectionLost(true);
-      // If user is on a device dashboard, navigate back to the list
-      if (selectedDevice) {
-        console.warn("Browser went offline; returning to devices list.");
-        setSelectedDevice(null);
-      }
-    };
-
-    window.addEventListener("online", handleOnline);
-    window.addEventListener("offline", handleOffline);
+    update();
+    window.addEventListener("online", update);
+    window.addEventListener("offline", update);
     return () => {
-      window.removeEventListener("online", handleOnline);
-      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("online", update);
+      window.removeEventListener("offline", update);
     };
-  }, [selectedDevice]);
+  }, []);
 
-  // Auto-deselect if the **IoT device itself** goes offline
-  useEffect(() => {
-    if (!selectedDevice) return;
-    const deviceId = selectedDevice.id;
-    const currentStatus = statuses[deviceId]?.toLowerCase?.();
-
-    if (currentStatus && currentStatus !== "online") {
-      console.log(`Device ${deviceId} went offline, going back to device list...`);
-      setSelectedDevice(null);
+  const handleBack = useCallback(() => setSelectedDevice(null), []);
+  const handleLogout = useCallback(async () => {
+    try {
+      await signOut(auth);
+    } catch (err) {
+      console.error("Logout error:", err);
     }
-  }, [statuses, selectedDevice]);
+  }, []);
 
-  const handleLogout = () => {
-    setSelectedDevice(null);
-    localStorage.removeItem("selectedDevice");
-    setUser(null);
-  };
+  // Wait for Firebase to restore the session, so the login page doesn't flash
+  if (!authReady) return <div className="app-container login-active" />;
 
   return (
     <div className={`app-container ${!user ? "login-active" : ""}`}>
-      {!user && <Login onLogin={setUser} />}
-
-      {user && (
-        <>
-          {selectedDevice ? (
-            <DeviceDashboard
-              user={user}
-              device={selectedDevice}
-              onBack={() => setSelectedDevice(null)}
-              onLogout={handleLogout}
-            />
-          ) : (
-            <DevicesList
-              user={user}
-              onSelectDevice={setSelectedDevice}
-              statuses={statuses}
-              setStatuses={setStatuses}
-              onLogout={handleLogout}
-              connectionLost={connectionLost}
-            />
-          )}
-        </>
+      {!user ? (
+        <Login />
+      ) : selectedDevice ? (
+        <DeviceDashboard
+          key={selectedDevice.id}
+          user={user}
+          device={selectedDevice}
+          onBack={handleBack}
+          onLogout={handleLogout}
+        />
+      ) : (
+        <DevicesList
+          user={user}
+          onSelectDevice={setSelectedDevice}
+          onLogout={handleLogout}
+          connectionLost={connectionLost}
+        />
       )}
     </div>
   );

@@ -14,11 +14,12 @@ export async function searchLocations(q) {
 
 // Fetch alerts via forecast endpoint (alerts=yes) for lat/lon
 export async function fetchAlertsByLatLon(lat, lon) {
-  if (!API_KEY || lat == null || lon == null) return { alerts: [] };
+  // Throw on failure, so a failed request is never shown as "no alerts"
+  if (!API_KEY) throw new Error("VITE_WEATHER_API_KEY is not set");
   const q = `${lat},${lon}`;
   const url = `${BASE}/forecast.json?key=${encodeURIComponent(API_KEY)}&q=${encodeURIComponent(q)}&days=1&alerts=yes`;
   const res = await fetch(url);
-  if (!res.ok) return { alerts: [] };
+  if (!res.ok) throw new Error(`Weather request failed (${res.status})`);
   const data = await res.json();
   return { alerts: data?.alerts?.alert || [] };
 }

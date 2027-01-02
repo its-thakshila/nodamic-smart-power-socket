@@ -1,7 +1,7 @@
 // src/services/firebase.js
 import { initializeApp } from "firebase/app";
 import { getAuth, GoogleAuthProvider } from "firebase/auth";
-import { getDatabase } from "firebase/database";
+import { get, getDatabase, ref, set } from "firebase/database";
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -18,3 +18,15 @@ const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 export const db = getDatabase(app);
+
+/** Create the user's profile on first login. */
+export async function ensureUserProfile(user) {
+  const profileRef = ref(db, `users/${user.uid}/profile`);
+  const snap = await get(profileRef);
+  if (snap.exists()) return;
+  await set(profileRef, {
+    displayName: user.displayName || "",
+    email: user.email || "",
+    createdAt: new Date().toLocaleString(),
+  });
+}

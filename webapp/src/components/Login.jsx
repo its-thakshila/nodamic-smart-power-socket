@@ -1,89 +1,66 @@
 // src/components/Login.jsx
-import { useState, useEffect } from "react";
-import { auth, googleProvider, db } from "../services/firebase";
-import { signInWithPopup, onAuthStateChanged } from "firebase/auth";
-import { ref, get, update } from "firebase/database";
+import { useState } from "react";
+import { signInWithPopup } from "firebase/auth";
+import { auth, googleProvider } from "../services/firebase";
 import logomark from "../assets/logomark.svg";
 import footerWordmark from "../assets/footer-wordmark.svg";
 
-function Login({ onLogin }) {
-    const [user, setUser] = useState(null);
+// The user closed the popup or clicked twice: not worth an error message
+const IGNORED_ERRORS = ["auth/popup-closed-by-user", "auth/cancelled-popup-request"];
 
-    // Ensure user node exists in RTDB
-    const ensureUserInDatabase = async (currentUser) => {
-        if (!currentUser?.uid) return;
-        const userRef = ref(db, `users/${currentUser.uid}/profile`);
-        const snap = await get(userRef);
-        if (!snap.exists()) {
-            await update(ref(db, `users/${currentUser.uid}`), {
-                profile: {
-                    displayName: currentUser.displayName || "",
-                    email: currentUser.email || "",
-                    createdAt: new Date().toLocaleString(),
-                },
-                devices: {}, // initialize empty devices list
-            });
-        }
-    };
+// App listens for the login itself, so nothing has to be passed back from here
+function Login() {
+  const [error, setError] = useState("");
 
-    useEffect(() => {
-        // Listen to auth state changes
-        const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
-            if (currentUser) {
-                setUser(currentUser);
-                await ensureUserInDatabase(currentUser);
-                onLogin(currentUser);
-            } else {
-                setUser(null);
-                onLogin(null);
-            }
-        });
+  const handleLogin = async () => {
+    setError("");
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      if (IGNORED_ERRORS.includes(err.code)) return;
+      console.error("Login error:", err);
+      setError(
+        err.code === "auth/popup-blocked"
+          ? "Your browser blocked the login window. Allow popups and try again."
+          : "We couldn't log you in. Check your connection and try again."
+      );
+    }
+  };
 
-        return () => unsubscribe();
-    }, [onLogin]);
-
-    const handleLogin = async () => {
-        try {
-            const result = await signInWithPopup(auth, googleProvider);
-            setUser(result.user);
-            await ensureUserInDatabase(result.user);
-            onLogin(result.user);
-        } catch (error) {
-            console.error("Login error:", error);
-        }
-    };
-
-    return (
-        <div className="login-container">
-            {!user && (
-                <>
-                    <div className="logo-container">
-                        <div className="logo">
-                            <img src={logomark} alt="Nodamic Logo" />
-                        </div>
-                    </div>
-                    
-                    <div className="welcome-text">
-                        <h1 className="welcome-title">Yooo, welcome back to Nodamic!</h1>
-                        <p className="welcome-subtitle">Let's get you plugged in.</p>
-                    </div>
-                    
-                    <button className="login-button" onClick={handleLogin}>
-                        Continue with Google
-                    </button>
-                    
-                    <div className="privacy-text">
-                        We use Google's secure login<br />
-                        so you don't have to remember another password.
-                    </div>
-                    
-                    <div className="footer-text">
-                        <img src={footerWordmark} alt="A project by nodamic" />
-                    </div>
-                </>
-            )}
+  return (
+    <div className="login-container">
+      <div className="logo-container">
+        <div className="logo">
+          <img src={logomark} alt="Nodamic Logo" />
         </div>
-    );
+      </div>
+
+      <div className="welcome-text">
+        <h1 className="welcome-title">Yooo, welcome back to Nodamic!</h1>
+        <p className="welcome-subtitle">Let's get you plugged in.</p>
+      </div>
+
+      <button className="login-button" onClick={handleLogin}>
+        Continue with Google
+      </button>
+
+      {error && (
+        <div className="login-error" role="alert">
+          {error}
+        </div>
+      )}
+
+      <div className="privacy-text">
+        We use Google's secure login
+        <br />
+        so you don't have to remember another password.
+      </div>
+
+      <div className="footer-text">
+        <img src={footerWordmark} alt="A project by nodamic" />
+      </div>
+    </div>
+  );
 }
 
 export default Login;

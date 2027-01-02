@@ -1,6 +1,7 @@
 // src/components/ManualScheduleCard.jsx
 import { useEffect, useRef, useState } from "react";
 import CustomTimePicker from "./CustomTimePicker";
+import { isConnected } from "../services/mqttClient";
 import {
   pubScheduleSet,
   pubScheduleEnable,
@@ -10,14 +11,13 @@ import {
 
 /**
  * Props:
- * - user, device
+ * - device
  * - relayState: "ON" | "OFF" | null
  * - relayPending: boolean
  * - onToggleRelay: () => void
  * - onEnterManual?: () => void
  */
 export default function ManualScheduleCard({
-  user,
   device,
   relayState,
   relayPending,
@@ -59,7 +59,6 @@ export default function ManualScheduleCard({
   const { start: initStart, end: initEnd } = initialTimes();
 
   // Local schedule state (mirrors device)
-  const [enabled, setEnabled] = useState(false);
   const [startTime, setStartTime] = useState(initStart);
   const [endTime, setEndTime] = useState(initEnd);
   const [repeat, setRepeat] = useState(true);
@@ -108,7 +107,6 @@ export default function ManualScheduleCard({
           if (inGuard && desired !== null && data.enabled !== desired) {
             // ignore this conflicting update
           } else {
-            setEnabled(data.enabled);
             setModeTab(data.enabled ? "SCHEDULE" : "MANUAL");
             // If this matches our desired state, clear the guard.
             if (desired !== null && data.enabled === desired) {
@@ -135,24 +133,25 @@ export default function ManualScheduleCard({
   }, [deviceId]); // eslint-disable-line
 
   // Mode switching
+  // Changes are ignored while disconnected: sent late, they could switch the socket unexpectedly
   const switchToManual = async () => {
+    if (!isConnected()) return;
     // Start optimistic guard (ignore stray "enabled:true" for a moment)
     desiredEnabledRef.current = false;
     ignoreEnabledUntil.current = Date.now() + 1500;
 
     setModeTab("MANUAL");
     onEnterManual?.();
-    setEnabled(false);
     pubScheduleEnable(deviceId, false);
   };
 
   const switchToSchedule = async () => {
+    if (!isConnected()) return;
     // Start optimistic guard (ignore a transient "enabled:false")
     desiredEnabledRef.current = true;
     ignoreEnabledUntil.current = Date.now() + 2000;
 
     setModeTab("SCHEDULE");
-    setEnabled(true);
 
     // 1) Push times/mode/tz first (retained) — device may publish status with enabled:false
     pushSchedule();
@@ -170,21 +169,25 @@ export default function ManualScheduleCard({
 
   // Field handlers (MQTT write-through)
   const onChangeStart = async (val) => {
+    if (!isConnected()) return;
     const v = hhmm(val);
     setStartTime(v);
     if (!applyingRemote.current) pushSchedule({ start: v });
   };
   const onChangeEnd = async (val) => {
+    if (!isConnected()) return;
     const v = hhmm(val);
     setEndTime(v);
     if (!applyingRemote.current) pushSchedule({ end: v });
   };
   const onToggleRepeat = async () => {
+    if (!isConnected()) return;
     const v = !repeat;
     setRepeat(v);
     if (!applyingRemote.current) pushSchedule({ repeat: v });
   };
   const onToggleMode = async () => {
+    if (!isConnected()) return;
     const v = schedulePower === "ON" ? "OFF" : "ON";
     setSchedulePower(v);
     if (!applyingRemote.current) pushSchedule({ mode: v });
@@ -198,6 +201,7 @@ export default function ManualScheduleCard({
         <button
           type="button"
           role="switch"
+          aria-label="Schedule mode"
           aria-checked={!isManual}
           className={`mode-switch ${isManual ? "left" : "right"}`}
           onClick={toggleHeaderSwitch}
@@ -257,6 +261,11 @@ export default function ManualScheduleCard({
               <label className="field-label">End Time</label>
               <CustomTimePicker value={endTime} onChange={onChangeEnd} />
             </div>
+            {startTime === endTime && (
+              <p className="field-warning" role="alert">
+                Start and end are the same, so this schedule will never run.
+              </p>
+            )}
             <div className="field">
               <label className="field-label">Mode</label>
               <button

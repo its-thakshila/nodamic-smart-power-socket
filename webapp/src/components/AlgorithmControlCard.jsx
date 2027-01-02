@@ -43,6 +43,7 @@ export default function AlgorithmControlCard({
         <button
           type="button"
           role="switch"
+          aria-label="Power cut protection"
           aria-checked={isActive}
           className={`toggle-switch ${isActive ? "right" : "left"} ${
             algorithmPending || algorithmState === null ? "disabled" : ""

@@ -2,33 +2,37 @@
 import checkIcon from "../assets/check-icon.svg";
 import crossIcon from "../assets/cross-icon.svg";
 
-function DeviceCard({ deviceId, device, status, onClick }) {
-    const online = status === "Online";
+function DeviceCard({ name, online, onOpen }) {
+  const status = online ? "Online" : "Offline";
+  const statusClass = online ? "online" : "offline";
 
-    const handleClick = () => {
-        if (online) {
-            onClick();
+  const open = () => {
+    if (online) onOpen();
+  };
+
+  return (
+    <div
+      className={`device-card ${statusClass}`}
+      role="button"
+      tabIndex={online ? 0 : -1}
+      aria-disabled={!online}
+      onClick={open}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          open();
         }
-    };
-
-    return (
-        <div
-            className={`device-card ${online ? 'online' : 'offline'}`}
-            onClick={handleClick}
-        >
-            <div className={`device-status-icon ${online ? 'online' : 'offline'}`}>
-                {online ? (
-                    <img src={checkIcon} alt="Online" className="status-icon" />
-                ) : (
-                    <img src={crossIcon} alt="Offline" className="status-icon" />
-                )}
-            </div>
-            <div className="device-info">
-                <div className="device-name">{device.name || deviceId}</div>
-                <div className="device-status">{status || "Offline"}</div>
-            </div>
-        </div>
-    );
+      }}
+    >
+      <div className={`device-status-icon ${statusClass}`}>
+        <img src={online ? checkIcon : crossIcon} alt="" className="status-icon" />
+      </div>
+      <div className="device-info">
+        <div className="device-name">{name}</div>
+        <div className="device-status">{status}</div>
+      </div>
+    </div>
+  );
 }
 
 export default DeviceCard;

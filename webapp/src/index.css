@@ -883,3 +883,22 @@ body {
     width: 80%;
   }
 }
+/* Messages */
+.login-error {
+  max-width: 320px;
+  margin-top: 16px;
+  color: #ff8fa3;
+  font-size: 14px;
+  text-align: center;
+}
+
+.server-note {
+  margin: 0 0 20px;
+  color: #ffc857;
+  font-size: 15px;
+}
+
+.device-card:focus-visible {
+  outline: 2px solid #5f7ff5;
+  outline-offset: 3px;
+}

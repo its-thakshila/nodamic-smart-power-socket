@@ -1365,3 +1365,9 @@
         padding-top: 25px;
     }
 }
+.field-warning {
+    grid-column: 1 / -1;
+    margin: 0;
+    color: #ffc857;
+    font-size: 14px;
+}
