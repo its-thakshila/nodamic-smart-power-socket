@@ -38,7 +38,15 @@
 
 #include "secrets.h"
 
-static const char* DEVICE_ID = "device-001";
+// Unique per unit, e.g. "node1-a1b2c3d4e5f6". Filled from the chip's MAC by initDeviceId().
+static char DEVICE_ID[20] = "";
+
+void initDeviceId(){
+  uint64_t mac = ESP.getEfuseMac(); // first MAC byte is the lowest byte
+  snprintf(DEVICE_ID, sizeof(DEVICE_ID), "node1-%02x%02x%02x%02x%02x%02x",
+           (uint8_t)mac,       (uint8_t)(mac>>8),  (uint8_t)(mac>>16),
+           (uint8_t)(mac>>24), (uint8_t)(mac>>32), (uint8_t)(mac>>40));
+}
 
 /* ========= Root CA (ISRG Root X1, Let's Encrypt) ========= */
 static const char ROOT_CA_ISRG_X1[] PROGMEM = R"PEM(
@@ -152,6 +160,8 @@ void setLed(LedMode m){
 void tickLed(){}
 
 /************ Helpers: credentials ************/
+extern bool algorithmOn; // fwd
+void algoSaveToNVS();    // fwd
 void armButtonPulldown(const char* where){
   pinMode(PIN_BTN, INPUT_PULLDOWN);
   gpio_pulldown_en((gpio_num_t)PIN_BTN);
@@ -249,7 +259,7 @@ bool timeReady     = false;
 void beginTimeSync(){
   configTime(0, 0, "pool.ntp.org", "time.nist.gov", "time.google.com"); // UTC
   timeSyncArmed = true;
-  timeReady     = false;
+  // timeReady is not cleared: once set, the clock keeps running without Wi-Fi
 }
 void pollTimeSync(){
   if (!timeSyncArmed || timeReady) return;
@@ -336,8 +346,7 @@ void onWiFiEvent(WiFiEvent_t event){
   } else if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED){
     refreshStatusLed(); // AP mode (if active) stays white; otherwise red/green by relay
     armButtonPulldown("STA DISCONNECTED");
-    timeSyncArmed = false;
-    timeReady     = false;
+    // Keep timeReady: schedules and log timestamps must work while offline
     fbCooldownUntilMs = millis() + 1500;
   }
 }
@@ -395,6 +404,7 @@ void checkLongPress(){
 
           delay(50);
           clearPrefs();
+          algorithmOn = false; algoSaveToNVS(); // next owner starts from the default
           WiFi.disconnect(true,true);
           delay(50);
           ESP.restart();
@@ -418,7 +428,18 @@ String topicSchedSet, topicSchedGet, topicSchedStatus, topicSchedEnable;
 
 String mqttClientId;
 
-bool algorithmOn = false; // algorithm toggle (via MQTT)
+bool algorithmOn = false; // algorithm toggle (via MQTT, saved in NVS)
+
+void algoLoadFromNVS(){
+  Preferences p; p.begin("nodalgo", true);
+  algorithmOn = p.getBool("on", false);
+  p.end();
+}
+void algoSaveToNVS(){
+  Preferences p; p.begin("nodalgo", false);
+  p.putBool("on", algorithmOn);
+  p.end();
+}
 
 /************ RELAY helpers ************/
 bool isRelayOn(){
@@ -546,6 +567,30 @@ static void logEventNowOrQueue(const String& message){
   if (!sent) enqueueLog(p);
 }
 
+/************ RESTART LOGGING ************/
+// The relay is always OFF after a restart, so an unexpected restart looks like
+// the socket switching itself off. Log the cause and a running count.
+static void logRestart(){
+  const char* why;
+  switch (esp_reset_reason()){
+    case ESP_RST_SW:       return; // our own restart after a long-press reset
+    case ESP_RST_POWERON:  why = "power was connected or lost"; break;
+    case ESP_RST_BROWNOUT: why = "supply voltage too low"; break;
+    case ESP_RST_PANIC:    why = "firmware crash"; break;
+    case ESP_RST_INT_WDT:
+    case ESP_RST_TASK_WDT:
+    case ESP_RST_WDT:      why = "firmware stopped responding"; break;
+    default:               why = "unknown reason"; break;
+  }
+  Preferences p; p.begin("noddiag", false);
+  uint32_t n = p.getULong("boots", 0) + 1;
+  p.putULong("boots", n);
+  p.end();
+  char msg[80];
+  snprintf(msg, sizeof(msg), "Device restarted: %s (restart #%lu).", why, (unsigned long)n);
+  logEventNowOrQueue(msg); // queued until Wi-Fi and Firebase are ready
+}
+
 /************ SCHEDULER (CONFIG + RUNTIME) ************/
 struct ScheduleCfg {
   bool   enabled        = false;
@@ -563,6 +608,10 @@ struct ScheduleState {
   // track if we've ever been inside since the last enable/config edit
   bool           everEntered            = false;
   unsigned long  suppressDisableUntilMs = 0; // gate one-shot disable after edits
+
+  // Power-cut protection turned the socket off: the schedule must not turn it
+  // back on until the next window change or a user action.
+  bool           protectionHold         = false;
 };
 ScheduleCfg   schedCfg;
 ScheduleState schedState;
@@ -571,12 +620,30 @@ Preferences   prefsSched;
 // Force immediate apply flag (set by config/enable handlers)
 static bool schedForceNow = false;
 
+// A finished one-shot must also clear the retained "ON" on /schedule/enable,
+// otherwise the broker re-enables it on the next reconnect. Saved in NVS so it
+// still happens if the window ended while offline.
+static bool schedEnableOffPending = false;
+
+static void schedSetEnableOffPending(bool pending){
+  if (schedEnableOffPending == pending) return;
+  schedEnableOffPending = pending;
+  prefsSched.begin("nodsched", false);
+  prefsSched.putBool("offPend", pending);
+  prefsSched.end();
+}
+void schedPublishEnableOffIfPending(){
+  if (!schedEnableOffPending || !mqtt.connected()) return;
+  if (mqtt.publish(topicSchedEnable.c_str(), "OFF", true)) schedSetEnableOffPending(false);
+}
+
 void schedLoadFromNVS(){
   prefsSched.begin("nodsched", true);
   schedCfg.enabled      = prefsSched.getBool("enabled", false);
   schedCfg.repeat       = prefsSched.getBool("repeat", true);
   schedCfg.modeOn       = prefsSched.getBool("modeOn", true);
   schedCfg.tzOffsetMin  = (int16_t)prefsSched.getShort("tzmin", 0);
+  schedEnableOffPending = prefsSched.getBool("offPend", false);
   String s = prefsSched.getString("start", "00:00");
   String e = prefsSched.getString("end",   "00:00");
   strncpy(schedCfg.start, s.c_str(), 5); schedCfg.start[5] = 0;
@@ -656,6 +723,10 @@ void schedulerEval(){
     desired = schedState.everEntered ? !schedCfg.modeOn : schedState.preservedManualOn;
   }
 
+  // A window change starts a new period, so protection no longer applies
+  if (publishFlip) schedState.protectionHold = false;
+  if (schedState.protectionHold) desired = false;
+
   if (desired != isRelayOn()) setRelay(desired);
 
   // One-shot auto-disable only for repeat = NO, after leaving first window
@@ -667,6 +738,8 @@ void schedulerEval(){
     schedCfg.enabled = false;
     schedSaveToNVS();
     schedState.everEntered = false;
+    schedSetEnableOffPending(true);
+    schedPublishEnableOffIfPending();
     publishScheduleStatus();
   }
 
@@ -678,6 +751,7 @@ void schedulerEval(){
 void handleScheduleJson(const String& json){
   StaticJsonDocument<256> doc;
   if (deserializeJson(doc, json)) return;
+  const ScheduleCfg before = schedCfg;
 
   if (doc.containsKey("start")){ const char* s = doc["start"]; if (s){ strncpy(schedCfg.start, s, 5); schedCfg.start[5]=0; } }
   if (doc.containsKey("end"))  { const char* e = doc["end"];   if (e){ strncpy(schedCfg.end_,  e, 5); schedCfg.end_[5]=0; } }
@@ -689,10 +763,20 @@ void handleScheduleJson(const String& json){
   }
   // Ignore any "enabled" in JSON; use /schedule/enable
 
+  // The broker replays this retained message on every reconnect. Only a real
+  // change may restart the cycle or lift the protection hold.
+  bool changed = strcmp(before.start, schedCfg.start) != 0 ||
+                 strcmp(before.end_,  schedCfg.end_)  != 0 ||
+                 before.repeat      != schedCfg.repeat ||
+                 before.modeOn      != schedCfg.modeOn ||
+                 before.tzOffsetMin != schedCfg.tzOffsetMin;
+  if (!changed){ publishScheduleStatus(); return; }
+
   schedSaveToNVS();
 
   // After edits, don't treat us as having completed the first cycle yet
   schedState.everEntered = false;
+  schedState.protectionHold = false;
   schedState.suppressDisableUntilMs = millis() + 3000;  // ~3s after edits
 
   schedForceNow = true;            // apply immediately
@@ -738,12 +822,17 @@ void mqttSetup(){
       if (msg.equalsIgnoreCase("STATUS")) publishAlgorithmStatus();
 
     } else if (t == topicRelaySet) {
-      if (msg.equalsIgnoreCase("ON"))  setRelay(true);
+      if (msg.equalsIgnoreCase("ON"))  { schedState.protectionHold = false; setRelay(true); }
       else if (msg.equalsIgnoreCase("OFF")) setRelay(false);
 
     } else if (t == topicAlgoSet) {
-      if (msg.equalsIgnoreCase("ON"))  { algorithmOn = true;  resetCutHistory(); publishAlgorithmStatus(); }
-      else if (msg.equalsIgnoreCase("OFF")) { algorithmOn = false; resetCutHistory(); publishAlgorithmStatus(); }
+      bool on = msg.equalsIgnoreCase("ON");
+      if (on || msg.equalsIgnoreCase("OFF")){
+        if (on != algorithmOn){ algorithmOn = on; algoSaveToNVS(); }
+        if (!on) schedState.protectionHold = false; // protection off: let the schedule resume
+        resetCutHistory();
+        publishAlgorithmStatus();
+      }
 
     } else if (t == topicPowerGet) {
       if (msg.equalsIgnoreCase("STATUS")) publishPowerStatus();
@@ -760,7 +849,12 @@ void mqttSetup(){
       if (up == "ON")  schedCfg.enabled = true;
       if (up == "OFF") schedCfg.enabled = false;
 
-      if (!prev && schedCfg.enabled){
+      // Retained replay on reconnect: nothing changed, keep the running state
+      if (prev == schedCfg.enabled){ publishScheduleStatus(); return; }
+
+      schedState.protectionHold = false;
+      schedState.everEntered    = false;
+      if (schedCfg.enabled){
         // Snapshot manual state exactly when entering schedule mode
         schedState.preservedManualOn = isRelayOn();
       }
@@ -778,11 +872,7 @@ void mqttSetup(){
 
   mqtt.setKeepAlive(10);
 
-  uint64_t mac = ESP.getEfuseMac();
-  char cid[64];
-  snprintf(cid, sizeof(cid), "%s-%02X%02X%02X", DEVICE_ID,
-           (uint8_t)(mac>>16), (uint8_t)(mac>>8), (uint8_t)mac);
-  mqttClientId = cid;
+  mqttClientId = DEVICE_ID; // already unique per unit
 
   mqttBuildTopics();
 }
@@ -800,6 +890,9 @@ bool mqttConnect(){
                    willTopic, willQos, willRetain, willMessage)
     : mqtt.connect(mqttClientId.c_str(), willTopic, willQos, willRetain, willMessage);
   if (!ok) return false;
+
+  // Before subscribing, so the stale retained "ON" is never delivered
+  schedPublishEnableOffIfPending();
 
   mqtt.subscribe(topicRelayGet.c_str());
   mqtt.subscribe(topicRelaySet.c_str());
@@ -952,7 +1045,7 @@ void monitorVSenseAndDetect(){
       pruneOldCuts(now); recordPowerCut(now); outageCounted = true;
       if (cutCount >= algoCfg.threshold){
         bool wasOn = isRelayOn();
-        if (wasOn){ setRelay(false); logEventNowOrQueue("Frequent power cuts detected; socket turned OFF automatically."); }
+        if (wasOn){ schedState.protectionHold = schedCfg.enabled; setRelay(false); logEventNowOrQueue("Frequent power cuts detected; socket turned OFF automatically."); }
         else       logEventNowOrQueue("Frequent power cuts detected.");
         resetCutWindowOnly();
       }
@@ -973,6 +1066,7 @@ void monitorVSenseAndDetect(){
 
 /************ Setup ************/
 void setup(){
+  initDeviceId(); // must run before anything that uses DEVICE_ID
   pinMode(PIN_RELAY, OUTPUT); digitalWrite(PIN_RELAY, RELAY_ACTIVE_HIGH ? LOW : HIGH);
   pinMode(PIN_VSENSE, INPUT);
 
@@ -982,6 +1076,7 @@ void setup(){
 
   Serial.begin(115200);
   delay(200);
+  Serial.printf("Device ID: %s\n", DEVICE_ID);
   armButtonPulldown("setup");
 
   WiFi.onEvent(onWiFiEvent, ARDUINO_EVENT_WIFI_STA_GOT_IP);
@@ -989,6 +1084,8 @@ void setup(){
 
   mqttSetup();
   schedLoadFromNVS();
+  algoLoadFromNVS();
+  logRestart();
 
   if (!connectWithStored(12000)){
     if (p_ssid.isEmpty()) startPortal();
